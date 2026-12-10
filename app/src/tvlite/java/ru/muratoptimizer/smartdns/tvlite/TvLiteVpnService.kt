@@ -262,6 +262,7 @@ class TvLiteVpnService : VpnService() {
                 blockQuic = cfg.connectionMode.blockQuic,
                 tgRelayPort = 0,
                 tunFd = dupFd,
+                mtu = cfg.connectionMode.mtu,
                 timeoutMs = 9_000L
             )
             try { dupFd.close() } catch (_: Exception) {}

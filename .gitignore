@@ -1,0 +1,11 @@
+.gradle/
+.idea/
+local.properties
+build/
+app/build/
+app/.cxx/
+app/src/main/cpp/byedpi/
+app/src/main/jni/hev-socks5-tunnel/
+app/src/main/jniLibs/
+app/local_build_counter_tvlite.txt
+release_out/

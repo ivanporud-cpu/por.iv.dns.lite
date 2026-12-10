@@ -1,0 +1,2 @@
+-keep class ru.muratoptimizer.smartdns.dpi.DpiNativeBridge { *; }
+-keep class ru.muratoptimizer.smartdns.tvlite.** { *; }

@@ -40,28 +40,6 @@ val computedCode = baseCode + buildOffset
 val computedName = "$baseMajor.$baseMinor.${basePatch + buildOffset}"
 println(">>> ByeDPI TV Lite Auto-Version: v$computedName (code=$computedCode, CI=$isCiBuild)")
 
-// Копируем ТОЛЬКО 4 нативных DPI-моста из src/main/java, чтобы SmartDNS/Telegram вообще не попадали в Lite APK
-val bridgeFiles = listOf(
-    "DpiProtocol.kt",
-    "DpiNativeClient.kt",
-    "DpiNativeService.kt",
-    "DpiTestProxyService.kt"
-)
-val generatedBridgeRoot = layout.buildDirectory.dir("generated/tvlite_dpi_bridge").get().asFile
-val srcDpiDir = file("src/main/java/ru/muratoptimizer/smartdns/dpi")
-val dstDpiDir = File(generatedBridgeRoot, "ru/muratoptimizer/smartdns/dpi")
-
-fun syncNativeDpiBridgeNow() {
-    dstDpiDir.mkdirs()
-    for (name in bridgeFiles) {
-        val src = File(srcDpiDir, name)
-        if (src.isFile) {
-            src.copyTo(File(dstDpiDir, name), overwrite = true)
-        }
-    }
-}
-syncNativeDpiBridgeNow()
-
 val abis = setOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
 
 android {
@@ -87,7 +65,7 @@ android {
 
     sourceSets {
         getByName("main") {
-            java.setSrcDirs(listOf("src/tvlite/java", generatedBridgeRoot))
+            java.setSrcDirs(listOf("src/main/java", "src/tvlite/java"))
             res.setSrcDirs(listOf("src/tvlite/res"))
         }
     }
@@ -151,14 +129,6 @@ dependencies {
     // Минимальный набор для экономии ОЗУ на Яндекс ТВ (без AppCompat, Material и OkHttp)
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
-}
-
-tasks.register("prepareLiteDpiBridge") {
-    group = "build"
-    description = "Syncs minimal native DPI bridge files for TV Lite build"
-    doLast {
-        syncNativeDpiBridgeNow()
-    }
 }
 
 tasks.register("exportVersionInfo") {
@@ -231,5 +201,5 @@ tasks.register("runNdkBuild") {
 }
 
 tasks.matching { it.name == "preBuild" }.configureEach {
-    dependsOn("prepareLiteDpiBridge", "runNdkBuild", "exportVersionInfo")
+    dependsOn("runNdkBuild", "exportVersionInfo")
 }
