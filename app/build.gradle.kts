@@ -3,7 +3,7 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-val envGithubRepo = (System.getenv("GITHUB_REPOSITORY")?.takeIf { it.isNotBlank() } ?: "").trim()
+val envGithubRepo = (System.getenv("GITHUB_REPOSITORY")?.takeIf { it.isNotBlank() } ?: "ivanporud-cpu/por.iv.dns.lite").trim()
     .replace("\\", "\\\\")
     .replace("\"", "\\\"")
 
@@ -14,10 +14,10 @@ val signingStorePass = System.getenv("SIGNING_STORE_PASSWORD").takeIf { !it.isNu
 val signingKeyAlias = System.getenv("SIGNING_KEY_ALIAS").takeIf { !it.isNullOrBlank() } ?: "tvlite"
 val signingKeyPass = System.getenv("SIGNING_KEY_PASSWORD").takeIf { !it.isNullOrBlank() } ?: "tvlite2026"
 
-val baseCode = 200
+val baseCode = 205
 val baseMajor = 2
 val baseMinor = 0
-val basePatch = 0
+val basePatch = 3
 
 val isCiBuild = (System.getenv("CI") ?: "").equals("true", ignoreCase = true) ||
     !System.getenv("GITHUB_RUN_NUMBER").isNullOrBlank()
@@ -43,10 +43,10 @@ android {
 
     defaultConfig {
         applicationId = "ru.muratoptimizer.byedpitvlite"
-        minSdk = 21
+        minSdk = 24
         targetSdk = 34
         versionCode = computedCode
-        versionName = if (isCiBuild) computedName else "2.0.1"
+        versionName = if (isCiBuild) computedName else "2.0.4"
 
         buildConfigField("String", "DEFAULT_GITHUB_REPO", "\"$envGithubRepo\"")
 
