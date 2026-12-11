@@ -14,10 +14,10 @@ val signingStorePass = System.getenv("SIGNING_STORE_PASSWORD").takeIf { !it.isNu
 val signingKeyAlias = System.getenv("SIGNING_KEY_ALIAS").takeIf { !it.isNullOrBlank() } ?: "tvlite"
 val signingKeyPass = System.getenv("SIGNING_KEY_PASSWORD").takeIf { !it.isNullOrBlank() } ?: "tvlite2026"
 
-val baseCode = 205
+val baseCode = 210
 val baseMajor = 2
 val baseMinor = 0
-val basePatch = 3
+val basePatch = 6
 
 val isCiBuild = (System.getenv("CI") ?: "").equals("true", ignoreCase = true) ||
     !System.getenv("GITHUB_RUN_NUMBER").isNullOrBlank()
@@ -46,7 +46,7 @@ android {
         minSdk = 24
         targetSdk = 34
         versionCode = computedCode
-        versionName = if (isCiBuild) computedName else "2.0.4"
+        versionName = if (isCiBuild) computedName else "2.0.7"
 
         buildConfigField("String", "DEFAULT_GITHUB_REPO", "\"$envGithubRepo\"")
 
