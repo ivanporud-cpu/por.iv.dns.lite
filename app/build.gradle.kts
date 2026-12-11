@@ -3,20 +3,19 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-val envGithubRepo = (System.getenv("GITHUB_REPOSITORY") ?: "").trim()
+val envGithubRepo = (System.getenv("GITHUB_REPOSITORY")?.takeIf { it.isNotBlank() } ?: "").trim()
     .replace("\\", "\\\\")
     .replace("\"", "\\\"")
 
 val envNdkVersion = (System.getenv("ANDROID_NDK_VERSION") ?: "").trim()
 
 val signingStorePath = (System.getenv("SIGNING_KEYSTORE_PATH") ?: "").trim()
-val signingStorePass = System.getenv("SIGNING_STORE_PASSWORD").takeIf { !it.isNullOrBlank() } ?: "smartdns2026"
-val signingKeyAlias = System.getenv("SIGNING_KEY_ALIAS").takeIf { !it.isNullOrBlank() } ?: "smartdns"
-val signingKeyPass = System.getenv("SIGNING_KEY_PASSWORD").takeIf { !it.isNullOrBlank() } ?: "smartdns2026"
+val signingStorePass = System.getenv("SIGNING_STORE_PASSWORD").takeIf { !it.isNullOrBlank() } ?: "tvlite2026"
+val signingKeyAlias = System.getenv("SIGNING_KEY_ALIAS").takeIf { !it.isNullOrBlank() } ?: "tvlite"
+val signingKeyPass = System.getenv("SIGNING_KEY_PASSWORD").takeIf { !it.isNullOrBlank() } ?: "tvlite2026"
 
-// --- Автоматический инкремент версии при каждой сборке (CI и локально) ---
 val baseCode = 200
-val baseMajor = 1
+val baseMajor = 2
 val baseMinor = 0
 val basePatch = 0
 
@@ -26,14 +25,7 @@ val isCiBuild = (System.getenv("CI") ?: "").equals("true", ignoreCase = true) ||
 val buildOffset: Int = if (isCiBuild) {
     (System.getenv("GITHUB_RUN_NUMBER") ?: "1").trim().toIntOrNull()?.coerceAtLeast(1) ?: 1
 } else {
-    val counterFile = file("local_build_counter_tvlite.txt")
-    val prev = if (counterFile.isFile) counterFile.readText().trim().toIntOrNull() ?: 0 else 0
-    val next = prev + 1
-    val requestedTasks = gradle.startParameter.taskNames.joinToString(" ").lowercase()
-    if (requestedTasks.contains("assemble") || requestedTasks.contains("bundle")) {
-        try { counterFile.writeText(next.toString()) } catch (_: Exception) {}
-    }
-    next
+    1
 }
 
 val computedCode = baseCode + buildOffset
@@ -43,30 +35,23 @@ println(">>> ByeDPI TV Lite Auto-Version: v$computedName (code=$computedCode, CI
 val abis = setOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
 
 android {
-    namespace = "ru.muratoptimizer.smartdns"
+    namespace = "ru.muratoptimizer.byedpitvlite"
     compileSdk = 35
     if (envNdkVersion.isNotEmpty()) {
         ndkVersion = envNdkVersion
     }
 
     defaultConfig {
-        applicationId = "ru.muratoptimizer.smartdns.tvlite"
-        minSdk = 24
-        targetSdk = 35
+        applicationId = "ru.muratoptimizer.byedpitvlite"
+        minSdk = 21
+        targetSdk = 34
         versionCode = computedCode
-        versionName = if (isCiBuild) computedName else "1.0.1"
+        versionName = if (isCiBuild) computedName else "2.0.1"
 
         buildConfigField("String", "DEFAULT_GITHUB_REPO", "\"$envGithubRepo\"")
 
         ndk {
             abiFilters.addAll(abis)
-        }
-    }
-
-    sourceSets {
-        getByName("main") {
-            java.setSrcDirs(listOf("src/main/java", "src/tvlite/java"))
-            res.setSrcDirs(listOf("src/tvlite/res"))
         }
     }
 
@@ -83,11 +68,7 @@ android {
 
     signingConfigs {
         create("stable") {
-            storeFile = if (signingStorePath.isNotEmpty()) {
-                file(signingStorePath)
-            } else {
-                file("smartdns_signing.keystore")
-            }
+            storeFile = if (signingStorePath.isNotEmpty()) file(signingStorePath) else file("tvlite_signing.keystore")
             storePassword = signingStorePass
             keyAlias = signingKeyAlias
             keyPassword = signingKeyPass
@@ -103,10 +84,7 @@ android {
         }
         release {
             isMinifyEnabled = false
-            proguardFiles(
-                getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro"
-            )
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName("stable")
         }
     }
@@ -126,20 +104,18 @@ android {
 }
 
 dependencies {
-    // Минимальный набор для экономии ОЗУ на Яндекс ТВ (без AppCompat, Material и OkHttp)
     implementation("androidx.core:core-ktx:1.13.1")
+    implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
 }
 
 tasks.register("exportVersionInfo") {
     group = "versioning"
-    description = "Exports computed version info for CI/CD release workflows"
     doLast {
         val outFile = layout.buildDirectory.file("version_info.env").get().asFile
         outFile.parentFile.mkdirs()
-        outFile.writeText(
-            "VERSION_NAME=$computedName\nVERSION_CODE=$computedCode\n"
-        )
+        outFile.writeText("VERSION_NAME=$computedName\nVERSION_CODE=$computedCode\n")
         println("Exported version info to ${outFile.absolutePath}")
     }
 }
@@ -147,45 +123,32 @@ tasks.register("exportVersionInfo") {
 fun resolveNdkBuildExecutable(): File {
     val isWin = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
     val binName = if (isWin) "ndk-build.cmd" else "ndk-build"
-
     val candidates = mutableListOf<File>()
     for (envKey in listOf("ANDROID_NDK_HOME", "ANDROID_NDK_ROOT", "ANDROID_NDK_LATEST_HOME")) {
         val dir = System.getenv(envKey)?.trim().orEmpty()
         if (dir.isNotEmpty()) candidates.add(File(dir, binName))
     }
-    try {
-        candidates.add(File(android.ndkDirectory, binName))
-    } catch (_: Exception) {
-    }
+    try { candidates.add(File(android.ndkDirectory, binName)) } catch (_: Exception) {}
     for (sdkKey in listOf("ANDROID_SDK_ROOT", "ANDROID_HOME")) {
         val sdk = System.getenv(sdkKey)?.trim().orEmpty()
         if (sdk.isNotEmpty()) {
-            val ndkParent = File(sdk, "ndk")
-            if (ndkParent.isDirectory) {
-                ndkParent.listFiles()
-                    ?.filter { it.isDirectory }
-                    ?.sortedByDescending { it.name }
-                    ?.forEach { candidates.add(File(it, binName)) }
-            }
+            File(sdk, "ndk").listFiles()?.filter { it.isDirectory }?.sortedByDescending { it.name }
+                ?.forEach { candidates.add(File(it, binName)) }
         }
     }
     return candidates.firstOrNull { it.isFile }
-        ?: throw GradleException(
-            "ndk-build не найден! Проверены пути: " + candidates.joinToString(", ") { it.absolutePath }
-        )
+        ?: throw GradleException("ndk-build not found!")
 }
 
 tasks.register("runNdkBuild") {
     group = "build"
-    description = "Builds libhev-socks5-tunnel.so for all ABIs via ndk-build"
     doLast {
         val required = abis.map { file("src/main/jniLibs/$it/libhev-socks5-tunnel.so") }
         if (required.all { it.isFile }) {
-            println("libhev-socks5-tunnel.so already built for all ABIs, skipping ndk-build")
+            println("libhev-socks5-tunnel.so already built for all ABIs")
             return@doLast
         }
         val ndkBuild = resolveNdkBuildExecutable()
-        println("Using ndk-build: ${ndkBuild.absolutePath}")
         exec {
             workingDir = projectDir
             executable = ndkBuild.absolutePath
