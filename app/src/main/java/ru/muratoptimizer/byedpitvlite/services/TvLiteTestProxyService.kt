@@ -12,12 +12,9 @@ import ru.muratoptimizer.byedpitvlite.core.ByeDpiProxy
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
-/**
- * Изолированный тестовый SOCKS5-сервис (:native_test, порт 1085) для проверки стратегий
- * и реальной загрузки видео YouTube БЕЗ отключения основного VPN.
- */
 class TvLiteTestProxyService : Service() {
 
     companion object {
@@ -33,6 +30,8 @@ class TvLiteTestProxyService : Service() {
     }
 
     private val stopping = AtomicBoolean(false)
+    private val proxyExited = AtomicBoolean(false)
+    private val proxyExitCode = AtomicInteger(0)
     private var proxy: ByeDpiProxy? = null
     private var replyTo: Messenger? = null
 
@@ -67,11 +66,13 @@ class TvLiteTestProxyService : Service() {
                 val p = ByeDpiProxy()
                 proxy = p
                 thread(name = "TestByeDPI") {
-                    try { p.startProxy(args) } catch (_: Throwable) {}
+                    val rc = try { p.startProxy(args) } catch (_: Throwable) { -99 }
+                    proxyExitCode.set(rc)
+                    proxyExited.set(true)
                 }
-                val deadline = System.currentTimeMillis() + 5000L
+                val deadline = System.currentTimeMillis() + 4500L
                 var ready = false
-                while (!ready && System.currentTimeMillis() < deadline && !stopping.get()) {
+                while (!ready && !proxyExited.get() && System.currentTimeMillis() < deadline && !stopping.get()) {
                     try {
                         Socket().use { s ->
                             s.connect(InetSocketAddress(host, port), 220)
@@ -84,14 +85,19 @@ class TvLiteTestProxyService : Service() {
                         }
                     } catch (_: Exception) {
                     }
-                    if (!ready) {
-                        try { Thread.sleep(50L) } catch (_: InterruptedException) { break }
+                    if (!ready && !proxyExited.get()) {
+                        try { Thread.sleep(45L) } catch (_: InterruptedException) { break }
                     }
                 }
                 if (ready) {
                     sendReply(MSG_STARTED, null)
                 } else {
-                    sendReply(MSG_FAILED, "Таймаут запуска тестового SOCKS5")
+                    val reason = if (proxyExited.get()) {
+                        "ciadpi отверг стратегию (код ${proxyExitCode.get()})"
+                    } else {
+                        "Таймаут запуска SOCKS5 :$port"
+                    }
+                    sendReply(MSG_FAILED, reason)
                     stopAndKill()
                 }
             } catch (t: Throwable) {
@@ -116,7 +122,7 @@ class TvLiteTestProxyService : Service() {
         if (!stopping.compareAndSet(false, true)) return
         thread(name = "TestStopper") {
             try { proxy?.stopProxy() } catch (_: Throwable) {}
-            try { Thread.sleep(80L) } catch (_: InterruptedException) {}
+            try { Thread.sleep(60L) } catch (_: InterruptedException) {}
             try { stopSelf() } catch (_: Exception) {}
             Process.killProcess(Process.myPid())
         }

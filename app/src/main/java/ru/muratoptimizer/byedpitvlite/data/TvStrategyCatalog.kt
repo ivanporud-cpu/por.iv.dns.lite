@@ -43,14 +43,22 @@ object TvStrategyCatalog {
     )
 
     val YOUTUBE_CURATED_EXTRA: List<String> = listOf(
-        "-s3:5:2+sm -f-200 -Qr -a1 -At,r,s,c -d1 -s4+sm -s8+sm -d10:3:4+sm -a1",
         "-o1 -r-5+se -a1",
-        "-o1 -r-5+se -a1 -At,r,s,c -d1 -n {sni} -Qr -f-1 -a1",
-        "-d1 -d3+s -s6+s -d9+s -s20+s -d25+s -s30+s -a1",
+        "-d1 -s3+s -a1",
+        "-s1 -o1 -a1",
         "-d1 -d3:5:3+s -r1+s -a1",
-        "-o2 -f-30 -At,r,s,c -Mh -r6+s -s2:7:2+sm -s16:6:3+sm -f-250 -a1",
-        "-q1+s -o5+s -s14+s -s29+s -s30+s -f-1 -S -a1",
-        "-n {sni} -Qr -s1+sm -f-204 -a1 -At,r,s,c -d1 -s3+s -s5+s -a1"
+        "-o1 -f-1 -r-5+se -a1",
+        "-o1+s -d3+s -a1",
+        "-d1 -s1+s -d3+s -s6+s -d9+s -s12+s -d15+s -s20+s -a1",
+        "-q1+s -o5+s -s29+s -f-1 -S -a1",
+        "-o1 -r-5+se -a1 -At,r,s,c -d1 -n {sni} -Qr -f-1 -a1",
+        "-d1 -s1+s -r1+s -f-1 -t8 -a1",
+        "-n {sni} -Qr -d1 -f-1 -a1",
+        "-f-1 -t8 -n {sni} -a1",
+        "-s3:5:2+sm -f-200 -Qr -a1 -At,r,s,c -d1 -s4+sm -s8+sm -d10:3:4+sm -a1",
+        "-o3 -d7 -a1",
+        "-d7 -a1",
+        "-s1 -d3+s -a1 -At,r,s,c -r1+s -a1"
     )
 
     fun normalizeGithubRawUrl(rawInput: String): String {
@@ -90,17 +98,22 @@ object TvStrategyCatalog {
     fun prioritizeForYoutube(strategies: List<String>): List<String> {
         fun score(cmd: String): Int {
             var sc = 0
-            if (cmd.contains("+sm") || cmd.contains("+se") || cmd.contains("+s")) sc += 35
-            if (cmd.contains("-At,r,s,c") || cmd.contains("-A")) sc += 25
-            if (cmd.contains("-o1") || cmd.contains("-o2") || cmd.contains("-o")) sc += 20
-            if (cmd.contains("-r-") || cmd.contains("-r1") || cmd.contains("-r")) sc += 18
-            if (cmd.contains("-d1") || cmd.contains("-d3") || cmd.contains("-d")) sc += 16
-            if (cmd.contains("-f-") || cmd.contains("-Qr") || cmd.contains("{sni}")) sc += 15
+            if (cmd.contains("+sh")) sc -= 80
+            if (cmd.length <= 45) sc += 28
+            if (cmd.contains("-o1") || cmd.contains("-o2")) sc += 22
+            if (cmd.contains("-r-5+se") || cmd.contains("-r1+s")) sc += 20
+            if (cmd.contains("-d1") || cmd.contains("-d3")) sc += 18
+            if (cmd.contains("+se") || cmd.contains("+sm") || cmd.contains("+s")) sc += 15
+            if (cmd.contains("-f-1") || cmd.contains("-t8")) sc += 14
             if (cmd.contains("-S")) sc += 10
-            if (cmd.contains("-a1")) sc += 8
+            if (cmd.contains("-At,r,s,c")) sc += 8
+            if (cmd.contains("-a1")) sc += 6
             return sc
         }
-        return strategies.distinct().sortedByDescending { score(it) }
+        val merged = LinkedHashSet<String>()
+        merged.addAll(YOUTUBE_CURATED_EXTRA)
+        merged.addAll(strategies.distinct().sortedByDescending { score(it) })
+        return merged.toList()
     }
 
     fun loadBuiltinStrategiesRaw(context: Context): List<String> {
@@ -117,6 +130,9 @@ object TvStrategyCatalog {
         val imported = TvLiteSettings.loadImportedStrategies(context)
         val replaceMode = TvLiteSettings.isImportedReplaceMode(context)
         val out = LinkedHashSet<String>()
+        if (!replaceMode) {
+            for (l in YOUTUBE_CURATED_EXTRA) out.add(l.replace("{sni}", cleanSni))
+        }
         for (l in imported) out.add(l.replace("{sni}", cleanSni))
         if (imported.isEmpty() || !replaceMode) {
             for (l in loadBuiltinStrategiesRaw(context)) out.add(l.replace("{sni}", cleanSni))

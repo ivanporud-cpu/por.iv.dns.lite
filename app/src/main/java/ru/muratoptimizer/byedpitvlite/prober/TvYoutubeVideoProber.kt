@@ -24,6 +24,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 data class YtVideoOutcome(
     val ok: Boolean,
@@ -63,6 +64,8 @@ object TvYoutubeVideoProber {
     private val HTML_HLS_PLAIN_RE = Regex("\"hlsManifestUrl\":\"(https://[^\"]*googlevideo\\.com[^\"]*)\"")
 
     private val dnsCache = ConcurrentHashMap<String, Pair<Long, List<InetAddress>>>()
+    private val portSeq = AtomicInteger(0)
+    private fun nextTestPort(): Int = TEST_PORT + (portSeq.getAndIncrement() % 10)
 
     private data class CachedVideoStream(
         val url: String,
@@ -71,6 +74,47 @@ object TvYoutubeVideoProber {
         val isHls: Boolean = false
     )
 
+    private val dohHttpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(2500, TimeUnit.MILLISECONDS)
+            .readTimeout(2500, TimeUnit.MILLISECONDS)
+            .build()
+    }
+
+    private fun queryDohA(domain: String): List<InetAddress> {
+        val urls = listOf(
+            "https://dns.google/resolve?name=$domain&type=A",
+            "https://1.1.1.1/dns-query?name=$domain&type=A"
+        )
+        for (u in urls) {
+            try {
+                val req = Request.Builder()
+                    .url(u)
+                    .header("Accept", "application/dns-json")
+                    .get()
+                    .build()
+                dohHttpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use
+                    val body = resp.body?.string().orEmpty()
+                    val ans = JSONObject(body).optJSONArray("Answer") ?: return@use
+                    val ips = mutableListOf<InetAddress>()
+                    for (i in 0 until ans.length()) {
+                        val item = ans.optJSONObject(i) ?: continue
+                        if (item.optInt("type", 0) == 1) {
+                            val ip = item.optString("data", "").trim()
+                            if (ip.matches(Regex("""\d+\.\d+\.\d+\.\d+""")) && !ip.startsWith("127.") && !ip.startsWith("0.")) {
+                                ips.add(InetAddress.getByName(ip))
+                            }
+                        }
+                    }
+                    if (ips.isNotEmpty()) return ips
+                }
+            } catch (_: Exception) {
+            }
+        }
+        return emptyList()
+    }
+
     private val cleanIpv4Dns = object : Dns {
         override fun lookup(hostname: String): List<InetAddress> {
             val host = hostname.trim().lowercase()
@@ -78,8 +122,16 @@ object TvYoutubeVideoProber {
             dnsCache[host]?.let { (ts, list) ->
                 if (now - ts < 120_000L && list.isNotEmpty()) return list
             }
+            val dohIps = queryDohA(host)
+            if (dohIps.isNotEmpty()) {
+                dnsCache[host] = now to dohIps
+                return dohIps
+            }
             for (srv in listOf("8.8.8.8", "1.1.1.1", "77.88.8.8")) {
-                val ips = queryUdpA(srv, host, 900)
+                val ips = queryUdpA(srv, host, 800).filter {
+                    val a = it.hostAddress ?: ""
+                    !a.startsWith("127.") && !a.startsWith("0.")
+                }
                 if (ips.isNotEmpty()) {
                     dnsCache[host] = now to ips
                     return ips
@@ -177,6 +229,63 @@ object TvYoutubeVideoProber {
             .followSslRedirects(true)
             .retryOnConnectionFailure(false)
             .build()
+    }
+
+    fun runTvNetworkDiagnostics(context: Context, sni: String): String {
+        val sb = StringBuilder()
+        val nowStr = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US).format(java.util.Date())
+        sb.appendLine("Время на ТВ: $nowStr")
+
+        for (h in listOf("youtube.com", "redirector.googlevideo.com")) {
+            val sysIp = try { InetAddress.getByName(h).hostAddress } catch (e: Exception) { "ERR:${e.javaClass.simpleName}" }
+            val dohIp = queryDohA(h).firstOrNull()?.hostAddress ?: "ERR"
+            sb.appendLine("DNS $h:")
+            sb.appendLine("  Системный=$sysIp | DoH=$dohIp")
+        }
+
+        val direct = OkHttpClient.Builder()
+            .dns(cleanIpv4Dns)
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(4, TimeUnit.SECONDS)
+            .build()
+        sb.appendLine("Прямой доступ (без ByeDPI):")
+        for (u in listOf("https://google.com/generate_204", "https://i.ytimg.com/generate_204", "https://youtube.com/")) {
+            val r = try {
+                direct.newCall(Request.Builder().url(u).get().build()).execute().use { "HTTP ${it.code}" }
+            } catch (e: Exception) {
+                "${e.javaClass.simpleName}: ${e.message?.take(40)}"
+            }
+            sb.appendLine("  ${u.removePrefix("https://").substringBefore("/")}: $r")
+        }
+
+        sb.appendLine("Тест движка ByeDPI (ciadpi):")
+        for (cmd in listOf("-s1", "-o1 -r-5+se -a1", "-d1 -s3+s -a1")) {
+            val port = nextTestPort()
+            val argv = TvStrategyCatalog.buildArgv(cmd, TEST_HOST, port, sni, false)
+            val cli = TvTestClient(context)
+            try {
+                val (ok, err) = cli.startBlocking(argv, TEST_HOST, port)
+                if (!ok) {
+                    sb.appendLine("  [$cmd] НЕ ЗАПУСТИЛСЯ: $err")
+                    continue
+                }
+                val socks = buildSocksClient(port, readTimeoutSec = 4L)
+                val ytRes = try {
+                    socks.newCall(Request.Builder().url("https://youtube.com/").get().build()).execute().use { "YT HTTP ${it.code}" }
+                } catch (e: Exception) {
+                    "YT ${e.javaClass.simpleName}: ${e.message?.take(36)}"
+                }
+                val gvRes = try {
+                    socks.newCall(Request.Builder().url("https://redirector.googlevideo.com/report_mapping").get().build()).execute().use { "GV HTTP ${it.code}" }
+                } catch (e: Exception) {
+                    "GV ${e.javaClass.simpleName}: ${e.message?.take(36)}"
+                }
+                sb.appendLine("  [$cmd] $ytRes | $gvRes")
+            } finally {
+                cli.stopBlocking()
+            }
+        }
+        return sb.toString().trim()
     }
 
     fun downloadStrategiesFromGithub(
@@ -392,10 +501,11 @@ object TvYoutubeVideoProber {
         cancelFlag: AtomicBoolean,
         onStatus: ((String) -> Unit)? = null
     ): Pair<TvStrategyResult, CachedVideoStream?> {
-        val argv = TvStrategyCatalog.buildArgv(command, TEST_HOST, TEST_PORT, sni, enhanceByeByeDpi)
+        val testPort = nextTestPort()
+        val argv = TvStrategyCatalog.buildArgv(command, TEST_HOST, testPort, sni, enhanceByeByeDpi)
         val client = TvTestClient(context)
         try {
-            val (started, err) = client.startBlocking(argv, TEST_HOST, TEST_PORT)
+            val (started, err) = client.startBlocking(argv, TEST_HOST, testPort)
             if (!started || cancelFlag.get()) {
                 return TvStrategyResult(
                     index = index,
@@ -408,7 +518,7 @@ object TvYoutubeVideoProber {
                 ) to cachedStream
             }
 
-            val http = buildSocksClient(TEST_PORT, readTimeoutSec = 5L)
+            val http = buildSocksClient(testPort, readTimeoutSec = 5L)
             onStatus?.invoke("Проверка ${sites.size} доменов YouTube/GoogleVideo…")
 
             val pings = IntArray(sites.size) { -1 }
@@ -465,14 +575,15 @@ object TvYoutubeVideoProber {
         cachedStream: CachedVideoStream?,
         cancelFlag: AtomicBoolean
     ): Pair<YtVideoOutcome, CachedVideoStream?> {
-        val argv = TvStrategyCatalog.buildArgv(command, TEST_HOST, TEST_PORT, sni, enhanceByeByeDpi)
+        val testPort = nextTestPort()
+        val argv = TvStrategyCatalog.buildArgv(command, TEST_HOST, testPort, sni, enhanceByeByeDpi)
         val client = TvTestClient(context)
         try {
-            val (started, err) = client.startBlocking(argv, TEST_HOST, TEST_PORT)
+            val (started, err) = client.startBlocking(argv, TEST_HOST, testPort)
             if (!started || cancelFlag.get()) {
                 return YtVideoOutcome(false, 0, 0, 0, if (cancelFlag.get()) "отменено" else err) to cachedStream
             }
-            val http = buildSocksClient(TEST_PORT, readTimeoutSec = 5L)
+            val http = buildSocksClient(testPort, readTimeoutSec = 5L)
             return probeVideoWithFallback(http, cachedStream, cancelFlag)
         } finally {
             client.stopBlocking()
@@ -538,6 +649,7 @@ object TvYoutubeVideoProber {
         var ggcOk = false
         var ggcPing = 0
         var ggcHost: String? = null
+        var lastGgcErr = ""
         val t0 = System.nanoTime()
         try {
             val req = Request.Builder()
@@ -554,9 +666,12 @@ object TvYoutubeVideoProber {
                     Regex("""(sn-[a-z0-9-]+)""").find(body)?.let { m ->
                         ggcHost = "rr1---${m.groupValues[1]}.googlevideo.com"
                     }
+                } else {
+                    lastGgcErr = "HTTP ${resp.code}"
                 }
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            lastGgcErr = "${e.javaClass.simpleName}: ${e.message?.take(32) ?: ""}"
         }
 
         if (!ggcOk && !cancelFlag.get()) {
@@ -579,7 +694,8 @@ object TvYoutubeVideoProber {
         }
 
         if (!ggcOk) {
-            return YtVideoOutcome(false, 0, 0, 0, "нет связи с googlevideo.com")
+            val cause = lastGgcErr.ifBlank { "нет связи с googlevideo.com" }
+            return YtVideoOutcome(false, 0, 0, 0, "googlevideo: $cause")
         }
 
         if (!ggcHost.isNullOrBlank() && !cancelFlag.get()) {

@@ -50,6 +50,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvAppTitle: TextView
     private lateinit var tvStatusBadge: TextView
     private lateinit var tvPrivateDnsWarn: TextView
+    private lateinit var btnDiagnostics: TextView
     private lateinit var btnAntiKillWizard: TextView
     private lateinit var btnCheckUpdates: TextView
     private lateinit var btnPower: TextView
@@ -176,6 +177,7 @@ class MainActivity : AppCompatActivity() {
         tvAppTitle = findViewById(R.id.tvAppTitle)
         tvStatusBadge = findViewById(R.id.tvStatusBadge)
         tvPrivateDnsWarn = findViewById(R.id.tvPrivateDnsWarn)
+        btnDiagnostics = findViewById(R.id.btnDiagnostics)
         btnAntiKillWizard = findViewById(R.id.btnAntiKillWizard)
         btnCheckUpdates = findViewById(R.id.btnCheckUpdates)
         btnPower = findViewById(R.id.btnPower)
@@ -210,6 +212,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun wireClicks() {
         btnPower.setOnClickListener { togglePower() }
+        btnDiagnostics.setOnClickListener { runDiagnosticsDialog() }
         btnAntiKillWizard.setOnClickListener { showAntiKillAndTvGuideDialog() }
         btnCheckUpdates.setOnClickListener { showUpdateMenuDialog() }
 
@@ -468,7 +471,7 @@ class MainActivity : AppCompatActivity() {
         }
         AlertDialog.Builder(this, R.style.TvDarkDialog)
             .setTitle("Проверить видео YouTube по списку?")
-            .setMessage("Будет проверена реальная загрузка видео 256 КБ для топ-20 стратегий. Первая рабочая применится автоматически.\n\nЗапустить?")
+            .setMessage("Будет проверена реальная загрузка видео 256 КБ для топ-35 стратегий. Первая рабочая применится автоматически.\n\nЗапустить?")
             .setPositiveButton("Запустить") { _, _ -> startBatchVideoConfirmed() }
             .setNegativeButton("Отмена", null)
             .show()
@@ -493,7 +496,7 @@ class MainActivity : AppCompatActivity() {
                     sni = sni,
                     enhanceByeByeDpi = enhance,
                     cancelFlag = cancelFlag,
-                    maxToCheck = 20,
+                    maxToCheck = 35,
                     onProgress = { done, total, updated, status ->
                         runOnUiThread {
                             pbScan.progress = if (total > 0) (done * 100 / total).coerceIn(0, 100) else 0
@@ -518,7 +521,7 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this@MainActivity, "✓ Видео YouTube подтверждено (${bestVideo.ytVideoSpeedKbps} КБ/с)!", Toast.LENGTH_LONG).show()
             } else {
                 renderAll()
-                tvScanStatus.text = "✖ Ни одна из 20 стратегий не прошла тест 256 КБ. Скачайте свежие с GitHub."
+                tvScanStatus.text = "✖ Ни одна из 35 стратегий не прошла тест 256 КБ. Скачайте свежие с GitHub."
             }
         }
     }
@@ -630,6 +633,25 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ==================== ПРАВА, АНТИКИЛЛ, ПРИЛОЖЕНИЯ И ОБНОВЛЕНИЯ ====================
+
+    private fun runDiagnosticsDialog() {
+        if (scanRunning) return
+        tvScanStatus.text = "🩺 Запускаю диагностику сети и движка ByeDPI (4 сек)…"
+        pbScan.progress = 40
+        val sni = settings.fakeSni
+        uiScope.launch {
+            val report = withContext(Dispatchers.IO) {
+                TvYoutubeVideoProber.runTvNetworkDiagnostics(this@MainActivity, sni)
+            }
+            pbScan.progress = 100
+            tvScanStatus.text = "🩺 Диагностика завершена"
+            AlertDialog.Builder(this@MainActivity, R.style.TvDarkDialog)
+                .setTitle("🩺 Диагностика ТВ")
+                .setMessage(report)
+                .setPositiveButton("Понятно", null)
+                .show()
+        }
+    }
 
     private fun showAntiKillAndTvGuideDialog() {
         val battOk = if (TvLiteAntiKill.isBatteryUnrestricted(this)) "✓ Без ограничений" else "✖ ОГРАНИЧЕНО (включите!)"
@@ -897,7 +919,8 @@ class MainActivity : AppCompatActivity() {
                     tvBadge.setTextColor(Color.parseColor("#38BDF8"))
                 }
                 item.totalCount > 0 -> {
-                    tvBadge.text = "✖ 0/${item.totalCount}"
+                    val reason = if (item.ytVideoDetail.isNotBlank()) " · ${item.ytVideoDetail}" else ""
+                    tvBadge.text = "✖ 0/${item.totalCount}$reason"
                     tvBadge.setTextColor(Color.parseColor("#F87171"))
                 }
                 else -> {
