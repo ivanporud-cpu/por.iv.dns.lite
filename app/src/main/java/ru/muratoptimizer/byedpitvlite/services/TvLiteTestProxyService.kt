@@ -71,7 +71,7 @@ class TvLiteTestProxyService : Service() {
                 }
                 val deadline = System.currentTimeMillis() + 5000L
                 var ready = false
-                while (System.currentTimeMillis() < deadline && !stopping.get()) {
+                while (!ready && System.currentTimeMillis() < deadline && !stopping.get()) {
                     try {
                         Socket().use { s ->
                             s.connect(InetSocketAddress(host, port), 220)
@@ -80,12 +80,13 @@ class TvLiteTestProxyService : Service() {
                             val inp = s.getInputStream()
                             if (inp.read() == 0x05 && inp.read() == 0x00) {
                                 ready = true
-                                break
                             }
                         }
                     } catch (_: Exception) {
                     }
-                    try { Thread.sleep(50L) } catch (_: InterruptedException) { break }
+                    if (!ready) {
+                        try { Thread.sleep(50L) } catch (_: InterruptedException) { break }
+                    }
                 }
                 if (ready) {
                     sendReply(MSG_STARTED, null)
